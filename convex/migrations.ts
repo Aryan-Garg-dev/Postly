@@ -1,4 +1,4 @@
-import { internalMutation } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 import { v } from "convex/values";
 import { authComponent } from "./auth";
 import { countWords, htmlToText, readingMinutes, slugify } from "./lib/richText";
@@ -62,5 +62,44 @@ export const backfillV2 = internalMutation({
       updated++;
     }
     return { updated };
+  },
+});
+
+// Moving content between deployments (scripts/migrate-storage-urls.mjs): snapshot imports keep
+// storage IDs, but file URLs include the deployment host, so image links inside post HTML still
+// point at the old deployment (and the sanitizer drops images from other hosts).
+
+/** Every stored file with its URL on this deployment. */
+export const storageFiles = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const files = await ctx.db.system.query("_storage").collect();
+    return Promise.all(files.map(async (f) => ({ id: f._id, url: (await ctx.storage.getUrl(f._id)) ?? "" })));
+  },
+});
+
+/** Replace another deployment's file URLs in post content with this deployment's URLs for the same files. */
+export const rewriteStorageUrls = internalMutation({
+  args: { files: v.array(v.object({ id: v.id("_storage"), url: v.string() })) },
+  handler: async (ctx, { files }) => {
+    const replacements = new Map<string, string>();
+    let missing = 0;
+    for (const f of files) {
+      if (!f.url) continue;
+      const url = (await ctx.db.system.get(f.id)) ? await ctx.storage.getUrl(f.id) : null;
+      if (!url) missing++;
+      else if (url !== f.url) replacements.set(f.url, url);
+    }
+
+    let postsUpdated = 0;
+    for (const post of await ctx.db.query("posts").collect()) {
+      let content = post.content;
+      for (const [from, to] of replacements) content = content.split(from).join(to);
+      if (content !== post.content) {
+        await ctx.db.patch(post._id, { content });
+        postsUpdated++;
+      }
+    }
+    return { files: files.length, rewritten: replacements.size, missingHere: missing, postsUpdated };
   },
 });
