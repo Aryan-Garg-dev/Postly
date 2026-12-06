@@ -48,3 +48,6 @@ next-env.d.ts
 
 # Claude Code local settings
 .claude
+
+# Convex data exports (contain user data)
+*.zip
