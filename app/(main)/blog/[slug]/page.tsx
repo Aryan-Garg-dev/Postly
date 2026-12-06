@@ -26,12 +26,17 @@ async function getPublic(slug: string) {
 
 // Known slugs are prerendered (and let metadata read params without blocking);
 // posts published later still render on demand.
+// With Cache Components the list must not be empty (e.g. a fresh production database),
+// so fall back to a slug that no post can have; it prerenders the not-found page.
+const PLACEHOLDER_SLUG = "__no-posts-yet";
+
 export async function generateStaticParams() {
   try {
     const { posts } = await fetchQuery(api.posts.sitemapEntries, {});
-    return posts.slice(0, 100).map((p) => ({ slug: p.slug }));
+    const slugs = posts.slice(0, 100).map((p) => ({ slug: p.slug }));
+    return slugs.length ? slugs : [{ slug: PLACEHOLDER_SLUG }];
   } catch {
-    return [];
+    return [{ slug: PLACEHOLDER_SLUG }];
   }
 }
 
