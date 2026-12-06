@@ -14,9 +14,11 @@ export const heartbeat = mutation({
     sessionId: v.string(),
     interval: v.number(),
   },
-  handler: async (ctx, { roomId, userId, sessionId, interval }) => {
-    await getAuthenticatedUser(ctx);
-    return await presence.heartbeat(ctx, roomId, userId, sessionId, interval);
+  handler: async (ctx, { roomId, sessionId, interval }) => {
+    // The presence hook sends a userId, but it can't be trusted: always use the
+    // authenticated user's id so nobody can appear as someone else.
+    const user = await getAuthenticatedUser(ctx);
+    return await presence.heartbeat(ctx, roomId, user._id, sessionId, Math.max(5_000, Math.min(interval, 60_000)));
   },
 });
 
@@ -29,7 +31,7 @@ export const list = query({
     return await Promise.all(entries.map(async entry => {
       const user = await authComponent.getAnyUserById(ctx, entry.userId);
       if (!user) return entry;
-      return { ...entry, name: user.name }
+      return { ...entry, name: user.name, image: user.image ?? undefined }
     }))
   },
 });
@@ -42,9 +44,11 @@ export const disconnect = mutation({
   },
 });
 
+// Returns null for anonymous visitors so public post pages still render.
 export const getUserId = query({
   args: {},
   handler: async (ctx) => {
-    return (await getAuthenticatedUser(ctx))._id;
+    const user = await authComponent.safeGetAuthUser(ctx);
+    return user?._id ?? null;
   }
 })
